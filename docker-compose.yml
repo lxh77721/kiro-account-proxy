@@ -1,0 +1,36 @@
+services:
+  kiro-proxy:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: kiro-proxy
+    restart: unless-stopped
+    ports:
+      - "${KIRO_PROXY_PORT:-8081}:8080"
+    environment:
+      TZ: "${TZ:-Asia/Shanghai}"
+      HOME: "/home/app"
+      KIRO_PROXY_HOME: "/home/app/.kiro-proxy"
+      KIRO_PROXY_TOKEN_DIR: "/home/app/.kiro-proxy/tokens"
+      KIRO_PROXY_INSECURE_TLS: "${KIRO_PROXY_INSECURE_TLS:-}"
+      KIRO_PROXY_CA_BUNDLE: "${KIRO_PROXY_CA_BUNDLE:-}"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen("http://127.0.0.1:8080/api/status", timeout=5)
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    volumes:
+      - kiro_proxy_data:/home/app/.kiro-proxy
+      - kiro_proxy_tokens:/home/app/.aws/sso/cache
+      # If you want the container to scan host-side Kiro tokens directly,
+      # replace the line above with a bind mount such as:
+      # - ~/.aws/sso/cache:/home/app/.aws/sso/cache:ro
+
+volumes:
+  kiro_proxy_data:
+  kiro_proxy_tokens:

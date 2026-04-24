@@ -1,0 +1,172 @@
+
+const $=s=>document.querySelector(s);
+const $$=s=>document.querySelectorAll(s);
+
+function copy(text){
+  navigator.clipboard.writeText(text).then(()=>{
+    const toast=document.createElement('div');
+    toast.textContent=_('common.copied');
+    toast.style.cssText='position:fixed;bottom:2rem;left:50%;transform:translateX(-50%);background:var(--accent);color:var(--bg);padding:0.5rem 1rem;border-radius:6px;font-size:0.875rem;z-index:1000';
+    document.body.appendChild(toast);
+    setTimeout(()=>toast.remove(),1500);
+  });
+}
+
+function copyEnvTemp(){
+  const url=location.origin;
+  copy(`export ANTHROPIC_BASE_URL="${url}"
+export ANTHROPIC_AUTH_TOKEN="sk-any"
+export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`);
+}
+
+function copyEnvPerm(){
+  const url=location.origin;
+  copy(`# 写入 Claude Code 配置文件（推荐）
+mkdir -p ~/.claude
+cat > ~/.claude/settings.json << 'EOF'
+{
+  "env": {
+    "ANTHROPIC_BASE_URL": "${url}",
+    "ANTHROPIC_AUTH_TOKEN": "sk-any",
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"
+  }
+}
+EOF
+echo "配置完成，请重新打开终端运行 claude"`);
+}
+
+function copyEnvClear(){
+  copy(`# 删除 Claude Code 配置
+rm -f ~/.claude/settings.json
+unset ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC
+echo "配置已清除"`);
+}
+
+function formatUptime(s){
+  if(s<60)return s+_('time.seconds');
+  if(s<3600)return Math.floor(s/60)+_('time.minutes');
+  return Math.floor(s/3600)+_('time.hours')+Math.floor((s%3600)/60)+_('time.minutes');
+}
+
+function escapeHtml(text){
+  const div=document.createElement('div');
+  div.textContent=text;
+  return div.innerHTML;
+}
+
+// Tabs
+$$('.tab').forEach(t=>t.onclick=()=>{
+  $$('.tab').forEach(x=>x.classList.remove('active'));
+  $$('.panel').forEach(x=>x.classList.remove('active'));
+  t.classList.add('active');
+  $('#'+t.dataset.tab).classList.add('active');
+  if(t.dataset.tab==='monitor'){loadStats();loadQuota();}
+  if(t.dataset.tab==='logs')loadLogs();
+  if(t.dataset.tab==='accounts')loadAccounts();
+  if(t.dataset.tab==='flows'){loadFlowStats();loadFlows();}
+});
+
+// Status
+async function checkStatus(){
+  try{
+    const r=await fetch('/api/status');
+    const d=await r.json();
+    $('#statusDot').className='status-dot '+(d.ok?'ok':'err');
+    const statusMsg = d.ok ? (d.has_accounts ? _('status.connected') : _('status.noAccounts')) : _('status.disconnected');
+    $('#statusText').textContent=statusMsg;
+    if(d.port) {
+      $('#portInfo').textContent=_('status.port')+' '+d.port;
+      if($('#currentPort'))$('#currentPort').textContent=d.port;
+      if($('#newPort'))$('#newPort').value=d.port;
+    }
+    if(d.stats)$('#uptime').textContent=_('status.running')+' '+formatUptime(d.stats.uptime_seconds);
+  }catch(e){
+    $('#statusDot').className='status-dot err';
+    $('#statusText').textContent=_('status.failed');
+  }
+}
+checkStatus();
+setInterval(checkStatus,30000);
+
+function copyRestartCmd(){
+  const port=$('#newPort').value;
+  const isWindows=navigator.platform.indexOf('Win')>-1;
+  const cmd=isWindows?`python run.py ${port}`:`python run.py ${port}`;
+  copy(cmd);
+}
+
+// URLs
+$('#baseUrl').textContent=location.origin;
+$$('.pyUrl').forEach(e=>e.textContent=location.origin);
+
+// 文档浏览
+let docsData = [];
+let currentDoc = null;
+
+// 简单的 Markdown 渲染
+function renderMarkdown(text) {
+  return text
+    .replace(/```(\w*)\n([\s\S]*?)```/g, '<pre><code class="lang-$1">$2</code></pre>')
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/^#### (.+)$/gm, '<h4>$1</h4>')
+    .replace(/^### (.+)$/gm, '<h3>$1</h3>')
+    .replace(/^## (.+)$/gm, '<h2>$1</h2>')
+    .replace(/^# (.+)$/gm, '<h1>$1</h1>')
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/\*(.+?)\*/g, '<em>$1</em>')
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank">$1</a>')
+    .replace(/^- (.+)$/gm, '<li>$1</li>')
+    .replace(/(<li>.*<\/li>\n?)+/g, '<ul>$&</ul>')
+    .replace(/^\d+\. (.+)$/gm, '<li>$1</li>')
+    .replace(/^> (.+)$/gm, '<blockquote>$1</blockquote>')
+    .replace(/^---$/gm, '<hr>')
+    .replace(/\|(.+)\|/g, function(match) {
+      const cells = match.split('|').filter(c => c.trim());
+      if (cells.every(c => /^[\s-:]+$/.test(c))) return '';
+      const tag = match.includes('---') ? 'th' : 'td';
+      return '<tr>' + cells.map(c => '<' + tag + '>' + c.trim() + '</' + tag + '>').join('') + '</tr>';
+    })
+    .replace(/(<tr>.*<\/tr>\n?)+/g, '<table>$&</table>')
+    .replace(/\n\n/g, '</p><p>')
+    .replace(/\n/g, '<br>');
+}
+
+async function loadDocs() {
+  try {
+    const r = await fetch('/api/docs');
+    const d = await r.json();
+    docsData = d.docs || [];
+    
+    // 渲染导航
+    $('#docsNav').innerHTML = docsData.map((doc, i) => 
+      '<a class="docs-nav-item' + (i === 0 ? ' active' : '') + '" data-id="' + doc.id + '" onclick="showDoc(\'' + doc.id + '\')">' + doc.title + '</a>'
+    ).join('');
+    
+    // 显示第一个文档
+    if (docsData.length > 0) {
+      showDoc(docsData[0].id);
+    }
+  } catch (e) {
+    $('#docsContent').innerHTML = '<p style="color:var(--error)">加载文档失败</p>';
+  }
+}
+
+async function showDoc(id) {
+  // 更新导航状态
+  $$('.docs-nav-item').forEach(item => {
+    item.classList.toggle('active', item.dataset.id === id);
+  });
+  
+  // 获取文档内容
+  try {
+    const r = await fetch('/api/docs/' + id);
+    const d = await r.json();
+    currentDoc = d;
+    $('#docsContent').innerHTML = renderMarkdown(d.content);
+  } catch (e) {
+    $('#docsContent').innerHTML = '<p style="color:var(--error)">'+_('docs.loadFailed')+'</p>';
+  }
+}
+
+// 页面加载时加载文档
+loadDocs();
